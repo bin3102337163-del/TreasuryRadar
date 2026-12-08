@@ -16,9 +16,15 @@ def get_resource_dir() -> Path:
 
 
 def get_data_dir() -> Path:
-    """Return the writable per-user Windows AppData directory for cache and logs."""
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    base = Path(local_app_data) if local_app_data else (Path.home() / "AppData" / "Local")
+    """Return the writable per-user application data directory for cache and logs."""
+    if sys.platform == "win32":
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        base = Path(local_app_data) if local_app_data else (Path.home() / "AppData" / "Local")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        xdg_data = os.environ.get("XDG_DATA_HOME")
+        base = Path(xdg_data) if xdg_data else (Path.home() / ".local" / "share")
     data_dir = base / APP_DIR_NAME
     data_dir.mkdir(parents=True, exist_ok=True)
     return data_dir

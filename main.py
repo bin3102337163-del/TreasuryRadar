@@ -21,7 +21,12 @@ if str(APP_DIR) not in sys.path:
 from paths import get_data_dir  # noqa: E402
 
 DATA_DIR = get_data_dir()
-ICON_PATH = RESOURCE_DIR / "assets" / "logo.ico"
+if sys.platform == "darwin":
+    ICON_PATH = RESOURCE_DIR / "assets" / "logo.icns"
+else:
+    ICON_PATH = RESOURCE_DIR / "assets" / "logo.ico"
+if not ICON_PATH.exists():
+    ICON_PATH = RESOURCE_DIR / "assets" / "logo.png"
 
 # pythonw / --noconsole 无控制台时 stdout/stderr 为 None，会让 uvicorn 日志初始化崩溃，这里改写到用户数据目录日志
 if sys.stdout is None or sys.stderr is None:
@@ -39,6 +44,8 @@ APP_USER_MODEL_ID = "TreasuryRadar.App.1.0"
 
 
 def set_windows_app_id():
+    if sys.platform != "win32":
+        return
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
     except Exception:
@@ -65,13 +72,20 @@ def start_server():
 
 def open_edge_app():
     candidates = []
-    for env_key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
-        base = os.environ.get(env_key)
-        if not base:
-            continue
+    if sys.platform == "win32":
+        for env_key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+            base = os.environ.get(env_key)
+            if not base:
+                continue
+            candidates.extend([
+                Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+                Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe",
+            ])
+    elif sys.platform == "darwin":
         candidates.extend([
-            Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
-            Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe",
+            Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+            Path("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
         ])
     for p in candidates:
         if p.exists():
@@ -101,7 +115,7 @@ def main():
             background_color="#000000",
         )
         start_kwargs = {}
-        if ICON_PATH.exists() and "icon" in inspect.signature(webview.start).parameters:
+        if sys.platform != "darwin" and ICON_PATH.exists() and "icon" in inspect.signature(webview.start).parameters:
             start_kwargs["icon"] = str(ICON_PATH)
         webview.start(**start_kwargs)
         os._exit(0)
