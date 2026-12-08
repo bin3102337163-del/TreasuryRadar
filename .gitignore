@@ -1,0 +1,38 @@
+# Python & virtual environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# PyInstaller & Inno Setup build outputs
+build/
+dist/
+*.spec
+installer/Output/
+
+# Local runtime cache, databases, logs, and browser profiles
+data/
+browser-profile/
+*.log
+*.tmp
+*.db
+*.sqlite
+*.sqlite3
+cache.json
+
+# Secrets & local configs
+.env
+.env.*
+
+# Scratch / legacy / source assets not needed in source control
+*.docx
+logo.svg.txt
+479dd4cd-25bc-46e5-b699-ba730de59a9c.webp
+4cc5b4f8fefc34eed2e7fe3bbaa53c9.jpg
+7b057df301765eaad53b565f3983dde.jpg
+README.txt
+启动国债监控.bat
+_test_*.py
