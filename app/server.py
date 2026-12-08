@@ -10,8 +10,9 @@ import statistics
 import sys
 import threading
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from fastapi import FastAPI
@@ -35,6 +36,29 @@ EP_TGA = API + "dts/operating_cash_balance"
 
 REFRESH_INTERVAL = 30 * 60  # 后台定时刷新：30 分钟
 YI = 1e8  # 1 亿美元
+try:
+    _US_ET = ZoneInfo("America/New_York")
+    _BJT = ZoneInfo("Asia/Shanghai")
+except ZoneInfoNotFoundError:
+    _US_ET = timezone(timedelta(hours=-5))
+    _BJT = timezone(timedelta(hours=8))
+
+
+def us_today() -> date:
+    """美国东部时间当前日期（与财政部拍卖/TGA/回购官方日历对齐）。"""
+    return datetime.now(_US_ET).date()
+
+
+def et_to_bjt(d_str: str | None, t_str: str | None) -> dict:
+    """将美东日期 + 12小时制时间转为北京时间（自动处理冬令时/夏令时）。"""
+    if not d_str or not t_str:
+        return {}
+    try:
+        dt_et = datetime.strptime(f"{d_str} {t_str}", "%Y-%m-%d %I:%M %p").replace(tzinfo=_US_ET)
+        dt_bj = dt_et.astimezone(_BJT)
+        return {"date": dt_bj.strftime("%Y-%m-%d"), "time": dt_bj.strftime("%H:%M")}
+    except ValueError:
+        return {}
 
 
 # ───────────────────────── 工具 ─────────────────────────
@@ -185,7 +209,7 @@ def map_td(r: dict) -> dict | None:
 
 
 def build_auctions():
-    since = (date.today() - timedelta(days=366)).isoformat()
+    since = (us_today() - timedelta(days=366)).isoformat()
     out, errs = {}, []
     fd_latest = None
     # ① Fiscal Data（历史，全分页；已验证其 auctions_query 目前只更新到 2026-10-30）
@@ -208,7 +232,7 @@ def build_auctions():
     # ② TreasuryDirect（补齐近期已拍卖 + 未来已公告；同一 CUSIP+结算日以 TD 为准）
     try:
         start = (datetime.strptime(fd_latest, "%Y-%m-%d").date() - timedelta(days=45)).isoformat() if fd_latest else since
-        end = (date.today() + timedelta(days=400)).isoformat()
+        end = (us_today() + timedelta(days=400)).isoformat()
         td = _td_get("search", {"startDate": start, "endDate": end})
         td += _td_get("upcoming", {})
         for r in td:
@@ -285,12 +309,20 @@ def classify_buybacks(rows: list[dict], only_ids: set | None = None) -> list[dic
 
 
 def normalize_buyback(r: dict) -> dict:
+    op_d = txt(r.get("operation_date"))
+    st = txt(r.get("operation_start_time_est"))
+    cl = txt(r.get("operation_close_time_est"))
+    bj_st = et_to_bjt(op_d, st)
+    bj_cl = et_to_bjt(op_d, cl)
     return {
         "id": f"{r.get('operation_date')}|{r.get('operation_type')}|{r.get('security_type')}|{r.get('maturity_bucket')}",
-        "op_date": txt(r.get("operation_date")),
+        "op_date": op_d,
         "settle": txt(r.get("settlement_date")),
-        "start": txt(r.get("operation_start_time_est")),
-        "close": txt(r.get("operation_close_time_est")),
+        "start": st,
+        "close": cl,
+        "bjt_date": bj_st.get("date"),
+        "bjt_start": bj_st.get("time"),
+        "bjt_close": bj_cl.get("time"),
         "purpose": txt(r.get("operation_type")),
         "sec": txt(r.get("security_type")),
         "bucket": txt(r.get("maturity_bucket")),
@@ -303,7 +335,7 @@ def normalize_buyback(r: dict) -> dict:
 
 
 def build_buybacks():
-    since = (date.today() - timedelta(days=366)).isoformat()
+    since = (us_today() - timedelta(days=366)).isoformat()
     raw = fetch_all(EP_BUYBACKS, {"filter": f"operation_date:gte:{since}", "sort": "-operation_date"})
     rows = [normalize_buyback(r) for r in raw if txt(r.get("operation_date"))]
     rows = [r for r in rows if r["purpose"] and r["bucket"]]
@@ -314,7 +346,7 @@ def build_buybacks():
 
 # ───────────────────────── TGA ─────────────────────────
 def build_tga():
-    since = (date.today() - timedelta(days=150)).isoformat()
+    since = (us_today() - timedelta(days=150)).isoformat()
     raw = fetch_all(EP_TGA, {"filter": f"record_date:gte:{since}", "sort": "-record_date"}, page_size=10000)
     series = {}
     for r in raw:
@@ -399,11 +431,11 @@ def _loop():
 
 # ───────────────────────── 桌面测试按钮的合成记录 ─────────────────────────
 def make_test_record(kind: str) -> dict:
-    today = date.today().isoformat()
+    today = us_today().isoformat()
     history = [dict(r) for r in _cache.get("buybacks", [])]
 
     def hist_stats(purpose, sec, bucket):
-        cutoff = (date.today() - timedelta(days=90)).isoformat()
+        cutoff = (us_today() - timedelta(days=90)).isoformat()
         g = [h for h in history if h["purpose"] == purpose and h["sec"] == sec and h["bucket"] == bucket]
         lims = [h["limit"] for h in g if h["limit"] and h["op_date"] >= cutoff]
         accs = [h["accepted"] for h in g if h["accepted"] is not None]
@@ -425,7 +457,11 @@ def make_test_record(kind: str) -> dict:
         spec = dict(purpose="Liquidity Support", sec="TIPS", bucket="1Y to 10Y", limit=limit, accepted=limit * 0.4, offered=limit * 1.2)
     rec = {
         "id": f"TEST-{kind}-{int(time.time() * 1000)}", "op_date": today, "settle": today,
-        "start": "01:40 PM", "close": "02:00 PM", "issues_accepted": 12, "test": True, **spec,
+        "start": "01:40 PM", "close": "02:00 PM",
+        "bjt_date": et_to_bjt(today, "01:40 PM").get("date"),
+        "bjt_start": et_to_bjt(today, "01:40 PM").get("time"),
+        "bjt_close": et_to_bjt(today, "02:00 PM").get("time"),
+        "issues_accepted": 12, "test": True, **spec,
     }
     # 合成记录放进“当日”，用真实历史作同组参照，走同一套判定函数
     rows = [h for h in history if h["op_date"] < today] + [rec]
@@ -453,7 +489,7 @@ def health():
 def get_data():
     d = dict(_cache)
     d["refreshing"] = _state["refreshing"]
-    d["today"] = date.today().isoformat()
+    d["today"] = us_today().isoformat()
     d["server_time"] = datetime.now().isoformat(timespec="seconds")
     return JSONResponse(d)
 

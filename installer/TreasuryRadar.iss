@@ -1,7 +1,7 @@
 ﻿; Inno Setup Script for TreasuryRadar (美国财政部发债与回购监控)
 #define MyAppName "TreasuryRadar"
 #define MyAppDisplayName "TreasuryRadar 美国财政部发债与回购监控"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppExeName "TreasuryRadar.exe"
 
 [Setup]

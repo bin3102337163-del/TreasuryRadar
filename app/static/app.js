@@ -64,7 +64,13 @@ function weekStats() {
   for (const r of rows) { const k = dk(r); if (!k) continue; const w = ymd(monOf(pd(k))); tot[w] = (tot[w] || 0) + (r.offering || 0) / YI; }
   const keys = Object.keys(tot).sort();
   const weeks = [];
-  if (keys.length) for (let d = pd(keys[0]); d <= pd(keys[keys.length - 1]); d = addD(d, 7)) weeks.push(tot[ymd(d)] || 0);
+  if (keys.length) {
+    // 剔除首周（366天窗口截断）与未来未公告完整的周，避免低值样本虚高分位 P
+    const startW = keys.length > 2 ? addD(pd(keys[0]), 7) : pd(keys[0]);
+    const endW = S.anchor && ymd(S.anchor) <= keys[keys.length - 1] ? S.anchor : pd(keys[keys.length - 1]);
+    const limW = startW <= endW ? endW : pd(keys[keys.length - 1]);
+    for (let d = startW; d <= limW; d = addD(d, 7)) weeks.push(tot[ymd(d)] || 0);
+  }
   const cur = tot[ymd(selMon())] || 0;
   const prev = [];
   for (let i = 1; i <= 4; i++) { const w = ymd(addD(selMon(), -7 * i)); if (keys.length && w >= keys[0]) prev.push(tot[w] || 0); }
@@ -298,11 +304,12 @@ function renderFeed() {
   const rows = allBuybacks().slice().sort((a, b) => (b.op_date + (b.test ? '9' : '0') + b.id).localeCompare(a.op_date + (a.test ? '9' : '0') + a.id)).slice(0, 80);
   $('feedMeta').textContent = `近12个月 ${((S.data && S.data.buybacks) || []).length} 条 · 按「回购目的 + 期限段」同组计算分位`;
   $('feed').innerHTML = rows.map(r => {
-    const d = pd(r.op_date), pend = r.accepted == null;
+    const d = pd(r.bjt_date || r.op_date), pend = r.accepted == null;
+    const tmLabel = r.bjt_start ? ` · 北京 ${r.bjt_start}` : (r.start ? ` · ${r.start} ET` : '');
     const fillW = r.fill != null ? Math.min(r.fill * 100, 100) : 0;
     const lc = r.level === 'heavy' ? '#C66D52' : r.level === 'big' ? '#A8845B' : '#8C919B';
     return `<div class="fr ${r.level} ${S.feedOpen === r.id ? 'open' : ''}" data-id="${esc(r.id)}">
-      <div class="fr-top"><span>${md(d)} ${WD[d.getDay()]}${r.start ? ' · ' + r.start : ''}${r.test ? '<span class="testtag">测试</span>' : ''}</span><span class="lv ${r.level}">${LV[r.level]}</span></div>
+      <div class="fr-top"><span>${md(d)} ${WD[d.getDay()]}${tmLabel}${r.test ? '<span class="testtag">测试</span>' : ''}</span><span class="lv ${r.level}">${LV[r.level]}</span></div>
       <div class="fr-t">${r.bucket.replace('Mo', 'M')}<small>${PUR[r.purpose] || r.purpose} · ${SEC[r.sec] || r.sec}</small></div>
       <div class="fr-amt"><span class="n">${pend ? '待操作' : yi(r.accepted / YI)}</span>${pend ? '' : '<span class="u">亿美元成交</span>'}</div>
       <div class="fr-bar"><i style="width:${fillW}%;background:${lc}"></i></div>
@@ -313,7 +320,8 @@ function renderFeed() {
         <div class="row"><span>交易商总报价</span><b>${r.offered != null ? yiU(r.offered / YI) : '待公布'}</b></div>
         <div class="row"><span>上限吃满率 = 成交 ÷ 限额</span><b>${r.fill != null ? (r.fill * 100).toFixed(1) + '%' : '—'}</b></div>
         <div class="row"><span>交易商抛压倍数 = 报价 ÷ 限额</span><b>${r.dealer != null ? r.dealer.toFixed(2) + 'x' : '—'}</b></div>
-        <div class="row"><span>结算日</span><b>${r.settle || '—'}</b></div>
+        <div class="row"><span>操作时间（北京）</span><b>${r.bjt_date ? `${r.bjt_date} ${r.bjt_start}${r.bjt_close ? '–' + r.bjt_close : ''}` : '—'}</b></div>
+        <div class="row"><span>结算日（美东）</span><b>${r.settle || '—'}</b></div>
         <div class="why">${(r.reasons || []).map(x => esc(x.split(':').slice(1).join(':'))).join('；')}</div></div></div>`;
   }).join('') || '<div class="empty">暂无回购记录</div>';
   $('feed').querySelectorAll('.fr').forEach(el => el.onclick = () => { S.feedOpen = S.feedOpen === el.dataset.id ? null : el.dataset.id; el.classList.toggle('open', S.feedOpen === el.dataset.id); });
